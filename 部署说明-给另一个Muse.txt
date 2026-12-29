@@ -1,0 +1,25 @@
+任务：把 Garfield to ZZZ 1.4.7 部署到 GitHub（源码私有仓库 + Actions 自动构建 + Release 发布安装包）。
+
+你收到的 zip 是完整源码工程（不含 160MB 安装包，不需要它；GitHub 云端 Windows 会自动构建出安装包）。
+包内已经有 .github/workflows/build-windows.yml：推到 main 分支就自动跑测试、PyInstaller 打包、Inno Setup 生成安装包，并发布到 Release v1.4.7。不用再写 workflow，也不要在云端手动跑 BUILD_WINDOWS.cmd 以外的构建方式。
+
+步骤：
+1. 先向用户确认用哪个 GitHub 仓库（本文不写具体仓库名，不要猜、不要自己新建公开仓库）。仓库必须 Private，除非用户明确说公开。
+2. 解压 zip，检查文件：不能有邮箱授权码、密码、收件人名单、简历、*.sqlite3 数据库、日志。本包已检查过没有，但推送前再用 git status 核对一遍。
+3. 在解压目录执行：
+   git init
+   git branch -M main
+   git add .
+   git status
+   git commit -m "Garfield to ZZZ 1.4.7"
+   git remote add origin https://github.com/<OWNER>/<REPO>.git
+   git push -u origin main
+   如果仓库已有内容，先 git pull --rebase origin main，不要强推覆盖，除非用户同意。
+   如果授权应用没有 workflows 权限、推送 .github/workflows/ 被拒：不要反复重试，改用用户电脑上已登录的 git/gh 推送，或让用户在网页上粘贴 workflow 文件内容。
+4. 仓库 Settings -> Actions -> General：确认 Actions 启用，Workflow permissions 为 Read and write permissions。
+5. 推送后去 Actions 页看 "Build Windows installer" 运行：测试必须全过（假 SMTP，不发真邮件），安装包必须生成。红了看日志修，不要跳过测试硬打包。
+6. 成功后去 Releases 页核对 v1.4.7：有 GarfieldToZZZ-Setup-1.4.7.exe（约 160MB）和 SHA256SUMS.txt。把 Release 链接发给用户。
+7. 提醒用户：安装包未签名，Windows SmartScreen 可能警告，点「更多信息 -> 仍要运行」；覆盖安装保留原有数据（数据在 %APPDATA%\ResumeMailAssistant）。私有仓库的 Release 只有有权限的人能下载，员工没账号时仍需转发安装包文件。
+8. 以后发新版：改代码后，四处版本号一起改（src/resume_mail/__init__.py、version_info.txt、installer.iss、BUILD_WINDOWS.cmd），还要改 workflow 里的版本号和 Release 标签，再推送。
+
+红线：不公开仓库（除非用户明确同意）；不提交任何授权码/名单/数据库；不真发邮件验证；不要让用户反复点授权或粘贴配置，用户只做登录授权和确认仓库这两件不可替代的事。

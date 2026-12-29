@@ -1,0 +1,10 @@
+PySide6-Essentials>=6.6,<6.8
+openpyxl>=3.1,<4
+keyring>=24,<26
+rapidocr>=3.9.0,<4
+onnxruntime>=1.18,<2
+PyMuPDF>=1.24,<2
+python-docx>=1.1,<2
+Pillow>=10,<13
+numpy>=1.26,<2
+opencv-python-headless>=4.8,<5
