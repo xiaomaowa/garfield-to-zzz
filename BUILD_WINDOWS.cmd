@@ -110,6 +110,7 @@ echo Building installer with Inno Setup ...
 if not errorlevel 1 goto inno_ok
 echo [WARNING] Installer build failed, but portable app is ready: dist\GarfieldToZZZ
 echo [WARNING] Installer build failed >> "%LOG%"
+powershell -NoProfile -Command "Get-Content '%LOG%' -Tail 40"
 goto done
 :inno_ok
 echo Installer ready: %CD%\dist\GarfieldToZZZ-Setup-%APP_VERSION%.exe
