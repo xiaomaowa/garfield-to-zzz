@@ -77,6 +77,8 @@ class ExtractedRecord:
 class ExtractResult:
     records: list[ExtractedRecord] = field(default_factory=list)
     output_excel: str = ""
+    cancelled: bool = False
+    total_files: int = 0  # 包内可处理文件总数（中断时 records 只是已识别部分）
 
     @property
     def counts(self) -> dict[str, int]:
@@ -126,8 +128,13 @@ def extract_zip(
     zip_path: Path,
     work_dir: Path,
     progress: ProgressCallback | None = None,
+    cancel_event=None,
 ) -> ExtractResult:
-    """识别一个简历 ZIP。progress(current, total, message)。"""
+    """识别一个简历 ZIP。progress(current, total, message)。
+
+    cancel_event（threading.Event）置位后，当前文件处理完即中断，
+    返回已识别部分（result.cancelled=True），不抛异常。
+    """
     zip_path = Path(zip_path)
     if not zip_path.exists() or zip_path.suffix.lower() != ".zip":
         raise ValueError(f"不是有效 ZIP 文件：{zip_path}")
@@ -141,18 +148,19 @@ def extract_zip(
                     ("rapidocr", "onnxruntime", "fitz", "PIL", "numpy", "openpyxl")]
         if critical:
             raise DependencyError(dependency_hint(critical))
-        return _extract_with_core(zip_path, Path(work_dir), progress)
+        return _extract_with_core(zip_path, Path(work_dir), progress, cancel_event)
     # 只有 DOCX/TXT（或无可处理文件）：不需要 OCR 引擎
     docx_missing = [m for m in missing if m[0] == "docx"] if ".docx" in suffixes else []
     if docx_missing:
         raise DependencyError(dependency_hint(docx_missing))
     if not (suffixes & rc.SUPPORTED_SUFFIXES):
         raise ValueError("压缩包内未发现可处理的图片、PDF、DOCX 或 TXT 文件。")
-    return _extract_text_only(zip_path, Path(work_dir), progress)
+    return _extract_text_only(zip_path, Path(work_dir), progress, cancel_event)
 
 
 def _extract_with_core(
-    zip_path: Path, work_dir: Path, progress: ProgressCallback | None
+    zip_path: Path, work_dir: Path, progress: ProgressCallback | None,
+    cancel_event=None,
 ) -> ExtractResult:
     from . import resume_core as rc
 
@@ -160,7 +168,8 @@ def _extract_with_core(
     output_dir = work_dir / f"output_{timestamp}"
     log_dir = work_dir / f"logs_{timestamp}"
     result = rc.process_archives(
-        [zip_path], output_dir, log_dir, progress_callback=progress
+        [zip_path], output_dir, log_dir, progress_callback=progress,
+        cancel_event=cancel_event,
     )
     records: list[ExtractedRecord] = []
     detail_path = Path(result.get("detail_json", ""))
@@ -178,11 +187,16 @@ def _extract_with_core(
                     source_file=item.get("source_file", ""),
                 )
             )
-    return ExtractResult(records=records, output_excel=result.get("output_path", ""))
+    return ExtractResult(
+        records=records, output_excel=result.get("output_path", ""),
+        cancelled=bool(result.get("cancelled")),
+        total_files=int(result.get("total_files", len(records))),
+    )
 
 
 def _extract_text_only(
-    zip_path: Path, work_dir: Path, progress: ProgressCallback | None
+    zip_path: Path, work_dir: Path, progress: ProgressCallback | None,
+    cancel_event=None,
 ) -> ExtractResult:
     """DOCX/TXT 专用路径：复用 resume_core 的文本行提取与联系方式解析。"""
     from . import resume_core as rc
@@ -195,7 +209,11 @@ def _extract_text_only(
         units = rc.extract_archives([zip_path], unpack_dir, logger)
         records = []
         seen_hashes: dict[str, object] = {}
+        cancelled = False
         for index, (archive_name, path) in enumerate(units, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
             progress(index - 1, len(units), f"正在识别 {index}/{len(units)}：{path.name}")
             record = rc.ResumeRecord(
                 archive=archive_name, source_file=path.name,
@@ -221,8 +239,12 @@ def _extract_text_only(
                 seen_hashes[record.file_hash] = record
             records.append(record)
         rc.deduplicate(records)  # 原地标记重复/身份冲突
-        progress(len(units), len(units), "识别完成")
+        progress(len(records), len(units),
+                 f"已中断：识别了 {len(records)}/{len(units)} 份"
+                 if cancelled else "识别完成")
         return ExtractResult(
+            cancelled=cancelled,
+            total_files=len(units),
             records=[
                 ExtractedRecord(
                     name=r.name, email=r.email, phone=r.phone,

@@ -7,6 +7,7 @@ from __future__ import annotations
 import html as html_lib
 import logging
 import shutil
+import threading
 import sys
 from pathlib import Path
 from typing import Callable
@@ -2461,6 +2462,7 @@ class ExtractPage(QWidget):
         self._worker: FuncWorker | None = None
         self._zip_path: Path | None = None
         self._result: ExtractResult | None = None
+        self._cancel_event: threading.Event | None = None
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
         title = QLabel("简历提取")
@@ -2471,14 +2473,20 @@ class ExtractPage(QWidget):
         layout.addWidget(hint)
         row = QHBoxLayout()
         self.zip_label = QLabel("尚未选择压缩包")
-        choose = QPushButton("选择 ZIP 压缩包")
-        choose.clicked.connect(self._choose_zip)
+        self.choose_button = QPushButton("选择 ZIP 压缩包")
+        self.choose_button.clicked.connect(self._choose_zip)
         self.start_button = QPushButton("开始识别")
         self.start_button.setEnabled(False)
         self.start_button.clicked.connect(self._start)
+        self.cancel_button = QPushButton("中断识别")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setToolTip(
+            "中断后直接显示已提取的结果，未识别的不再处理")
+        self.cancel_button.clicked.connect(self._cancel_extract)
         row.addWidget(self.zip_label)
-        row.addWidget(choose)
+        row.addWidget(self.choose_button)
         row.addWidget(self.start_button)
+        row.addWidget(self.cancel_button)
         row.addStretch(1)
         layout.addLayout(row)
         self.progress_bar = QProgressBar()
@@ -2575,16 +2583,22 @@ class ExtractPage(QWidget):
         if not self._zip_path:
             return
         self.start_button.setEnabled(False)
+        self.choose_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.setText("中断识别")
         self.export_button.setEnabled(False)
         self.transfer_button.setEnabled(False)
         self.status.setText("正在识别……")
         zip_path = self._zip_path
         work_dir = extract_work_dir(self.win.data_dir)
+        self._cancel_event = threading.Event()
+        cancel_event = self._cancel_event
 
         def task(progress_emit, _info):
             return extract_zip(
                 zip_path, work_dir,
                 progress=lambda c, t, m: progress_emit(c, t, m),
+                cancel_event=cancel_event,
             )
 
         self._worker = FuncWorker(task)
@@ -2593,6 +2607,15 @@ class ExtractPage(QWidget):
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
 
+    def _cancel_extract(self) -> None:
+        if self._cancel_event is None:
+            return
+        self._cancel_event.set()
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setText("正在中断……")
+        self.status.setText(
+            "正在中断：当前这一份识别完就停，已提取的会直接显示在下面。")
+
     def _on_progress(self, current: int, total: int, message: str) -> None:
         self.progress_bar.setMaximum(max(total, 1))
         self.progress_bar.setValue(current)
@@ -2600,18 +2623,32 @@ class ExtractPage(QWidget):
 
     def _on_done(self, result: ExtractResult) -> None:
         self._result = result
+        self._cancel_event = None
         self.start_button.setEnabled(True)
+        self.choose_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setText("中断识别")
         counts = result.counts
         self.win.db.record_extract_batch(
             self.win.slot, self._zip_path.name if self._zip_path else "", counts
         )
-        self.status.setText(
-            f"提取完成：共 {counts['total']} 份，成功 {counts['included']}，"
-            f"重复 {counts['duplicate']}，需人工复核 {counts['review']}，"
-            f"非简历/信息不足 {counts['excluded']}。"
-        )
+        if result.cancelled:
+            total_files = result.total_files or counts["total"]
+            self.status.setText(
+                f"已中断：包内共 {total_files} 份，已识别 {counts['total']} 份，"
+                f"其中成功 {counts['included']}，重复 {counts['duplicate']}，"
+                f"需人工复核 {counts['review']}，"
+                f"非简历/信息不足 {counts['excluded']}。"
+                "下面就是已提取的结果，可直接导出或转入待发送。"
+            )
+        else:
+            self.status.setText(
+                f"提取完成：共 {counts['total']} 份，成功 {counts['included']}，"
+                f"重复 {counts['duplicate']}，需人工复核 {counts['review']}，"
+                f"非简历/信息不足 {counts['excluded']}。"
+            )
         self._fill_table()
-        self.export_button.setEnabled(True)
+        self.export_button.setEnabled(bool(result.records))
         self.transfer_button.setEnabled(counts["included"] > 0)
         self.win.refresh_all(except_page=self)
 
@@ -2700,7 +2737,11 @@ class ExtractPage(QWidget):
         self.status.setText(f"已删除 {len(rows)} 行，剩余 {counts['total']} 行。")
 
     def _on_failed(self, message: str) -> None:
+        self._cancel_event = None
         self.start_button.setEnabled(True)
+        self.choose_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setText("中断识别")
         self.status.setText(f"✗ {message}")
         QMessageBox.warning(self, "提取未完成", message)
 
@@ -3099,21 +3140,48 @@ class BatchPage(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "导入失败", str(exc))
             return
-        answer = QMessageBox.question(
-            self, "导入预览",
-            preview.summary_text()
-            + f"\n\n确认导入到 {_account_display_name(self.win.db, self.win.slot)}？已发送的不会重复发，"
-            "重复/冲突/勿扰不会进入待发送。",
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            self.status.setText("已取消导入，名单没有变化。")
-            return
+        if preview.existing_count:
+            box = QMessageBox(self)
+            box.setWindowTitle("导入预览")
+            box.setText(
+                preview.summary_text()
+                + f"\n\n其中 {preview.existing_count} 人在本邮箱名单已存在。"
+                "\n· 覆盖原记录：姓名/手机号/变量列与状态按新文件更新；"
+                "新文件里是待发送的，覆盖后重新进入待发送，之后可能重复发送。"
+                "\n· 跳过重复：已有记录保持原样，只导入新人。"
+                f"\n\n确认导入到 {_account_display_name(self.win.db, self.win.slot)}？"
+            )
+            overwrite_btn = box.addButton(
+                "覆盖原记录导入", QMessageBox.ButtonRole.AcceptRole)
+            skip_btn = box.addButton(
+                "跳过重复导入", QMessageBox.ButtonRole.ActionRole)
+            box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(skip_btn)
+            box.exec()
+            if box.clickedButton() is overwrite_btn:
+                preview = classify_rows(
+                    self.win.db, self.win.slot, raw_rows,
+                    overwrite_existing=True)
+            elif box.clickedButton() is not skip_btn:
+                self.status.setText("已取消导入，名单没有变化。")
+                return
+        else:
+            answer = QMessageBox.question(
+                self, "导入预览",
+                preview.summary_text()
+                + f"\n\n确认导入到 {_account_display_name(self.win.db, self.win.slot)}？已发送的不会重复发，"
+                "重复/冲突/勿扰不会进入待发送。",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self.status.setText("已取消导入，名单没有变化。")
+                return
         inserted = commit_import(
             self.win.db, self.win.slot, preview, source=f"Excel导入:{Path(path).name}"
         )
+        labels = dict(STATUS_LABELS, overwritten="覆盖原记录")
         self.status.setText(
             "✓ 导入完成：" + "，".join(
-                f"{STATUS_LABELS.get(k, k)} {v}" for k, v in inserted.items())
+                f"{labels.get(k, k)} {v}" for k, v in inserted.items())
             + "。如导入错了，可点「撤回本次导入」。"
             if inserted else "没有新增记录（可能全部已存在）。"
         )
@@ -3496,23 +3564,29 @@ class BatchPage(QWidget):
         if not selected:
             QMessageBox.information(self, "提示", "请先选中要删除的行。")
             return
-        pending_ids = [rid for rid, status in selected if status == "pending"]
-        protected = len(selected) - len(pending_ids)
-        if not pending_ids:
-            QMessageBox.information(
-                self, "提示",
-                "选中的都是已发送/失败/不确定记录，为防误删不能在这里删除。")
-            return
-        answer = QMessageBox.question(
+        from collections import Counter
+
+        by_status = Counter(status for _rid, status in selected)
+        detail = "，".join(
+            f"{STATUS_LABELS.get(k, k)} {v}" for k, v in by_status.items())
+        history = sum(by_status.get(k, 0)
+                      for k in ("sent", "uncertain"))
+        warning = (
+            "\n\n⚠ 选中包含已发送/状态不确定记录：删除等于删掉防重复历史，"
+            "之后重新导入同一邮箱会被当新人，可能重复发送。"
+            if history else "")
+        answer = QMessageBox.warning(
             self, "删除选中",
-            f"删除选中的 {len(pending_ids)} 条待发送记录？"
-            + (f"\n另有 {protected} 条已发送/失败/不确定记录不会被删除。"
-               if protected else ""))
+            f"删除选中的 {len(selected)} 条记录（{detail}）？"
+            f"{warning}\n此操作不可恢复（导入/发送前有自动备份，可在设置页恢复数据库）。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        deleted = self.win.db.delete_pending_recipients(
-            self.win.slot, ids=pending_ids)
-        self.status.setText(f"✓ 已删除待发送 {deleted} 条。")
+        self.win.db.auto_backup("before-delete-selected")
+        deleted = self.win.db.delete_recipients(
+            self.win.slot, ids=[rid for rid, _status in selected])
+        self.status.setText(f"✓ 已删除选中 {deleted} 条（{detail}）。")
         self.win.refresh_all()
 
     def _export_recipients(self) -> None:

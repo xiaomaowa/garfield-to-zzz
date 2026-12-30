@@ -708,6 +708,51 @@ class Database:
             self._conn.commit()
             return cur.lastrowid if cur.rowcount else None
 
+    def upsert_recipient(
+        self,
+        slot: str,
+        name: str,
+        email: str,
+        phone: str,
+        status: str,
+        source: str = "",
+        fail_kind: str = "",
+        fail_reason: str = "",
+        sent_at: str = "",
+        import_batch: str = "",
+        extra: dict | None = None,
+    ) -> int | None:
+        """覆盖导入：同邮箱已有记录时按新文件更新姓名/手机号/变量列与状态。
+
+        状态以新文件为准（旧表标已发送则仍已发送；新文件是待发送则重置为
+        待发送并清掉旧发送痕迹，之后可能重复发送，调用方必须先经用户确认）。
+        """
+        email_norm = normalize_email(email)
+        if not email_norm:
+            return None
+        existing = self.find_recipient(slot, email_norm)
+        if existing is None:
+            return self.insert_recipient(
+                slot, name, email, phone, status, source=source,
+                fail_kind=fail_kind, fail_reason=fail_reason,
+                sent_at=sent_at, import_batch=import_batch, extra=extra)
+        with self._lock:
+            self._conn.execute(
+                "UPDATE recipients SET name=?, email=?, phone=?, status=?, "
+                "source=?, fail_kind=?, fail_reason=?, attempts=0, "
+                "last_attempt_at='', sent_at=?, batch_id=NULL, message_id='', "
+                "manual_action='', manual_action_at='', manual_prev_status='', "
+                "import_batch=?, extra_json=?, updated_at=? WHERE id=?",
+                (
+                    name.strip(), email.strip(), phone.strip(), status,
+                    source, fail_kind, fail_reason, sent_at, import_batch,
+                    json.dumps(extra or {}, ensure_ascii=False),
+                    now_text(), int(existing["id"]),
+                ),
+            )
+            self._conn.commit()
+        return int(existing["id"])
+
     @staticmethod
     def recipient_extra(row) -> dict:
         """收件人自定义变量列（extra_json），坏数据按空处理。"""
@@ -894,6 +939,18 @@ class Database:
             args += [int(i) for i in ids]
         cur = self.execute(
             "DELETE FROM recipients WHERE " + " AND ".join(where), tuple(args))
+        return cur.rowcount
+
+    def delete_recipients(self, slot: str, ids: list[int]) -> int:
+        """删除选中记录（任意状态）。删已发送/不确定等于删防重复历史，
+        之后重新导入同一邮箱会当新人再发，调用方必须先经用户确认。"""
+        if not ids:
+            return 0
+        marks = ",".join("?" for _ in ids)
+        cur = self.execute(
+            f"DELETE FROM recipients WHERE slot=? AND workspace_id=? AND id IN ({marks})",
+            (slot, self.workspace_id(slot), *[int(i) for i in ids]),
+        )
         return cur.rowcount
 
     def count_pending_import_batch(self, slot: str, import_batch: str) -> int:

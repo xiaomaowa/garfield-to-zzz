@@ -1369,7 +1369,10 @@ def process_archives(
     output_dir: Path,
     log_dir: Path,
     progress_callback: ProgressCallback | None = None,
+    cancel_event=None,
 ) -> dict:
+    """识别简历包。cancel_event 置位后在当前文件处理完即中断，
+    已识别的记录照常去重、生成 Excel 与明细 JSON 并返回（cancelled=True）。"""
     progress = progress_callback or _default_progress
     zip_paths = [Path(path).resolve() for path in zip_paths]
     if not zip_paths:
@@ -1403,7 +1406,12 @@ def process_archives(
         records: list[ResumeRecord] = []
         source_paths: dict[int, Path] = {}
         seen_hashes: dict[str, ResumeRecord] = {}
+        cancelled = False
         for index, (archive_name, path) in enumerate(units, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                logger.info("用户中断识别，已处理 %d/%d 个文件", len(records), len(units))
+                break
             progress(index - 1, len(units), f"正在识别 {index}/{len(units)}：{path.name}")
             record = _make_record(extractor, archive_name, path, logger)
             if record.file_hash in seen_hashes:
@@ -1425,7 +1433,9 @@ def process_archives(
                 record.reason,
             )
 
-        progress(len(units), len(units), "正在去重、生成并复核Excel……")
+        progress(len(records), len(units),
+                 "已中断，正在整理已提取结果……" if cancelled
+                 else "正在去重、生成并复核Excel……")
         output_dir.mkdir(parents=True, exist_ok=True)
         preliminary = deduplicate(records)
         expected_count = len(preliminary)
@@ -1436,6 +1446,44 @@ def process_archives(
             output_path.replace(corrected)
             output_path = corrected
 
+        if cancelled:
+            # 中断时跳过原文件分类整理，尽快把已提取结果交回界面
+            review_folder, review_copied = output_dir, 0
+            excluded_folder, excluded_copied = output_dir, 0
+            result_json.write_text(
+                json.dumps([asdict(record) for record in records],
+                           ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            progress(len(records), len(units),
+                     f"已中断：识别了 {len(records)}/{len(units)} 份")
+            final_records = deduplicate(records)
+            return {
+                "output_path": str(output_path),
+                "log_path": str(log_path),
+                "detail_json": str(result_json),
+                "processed_files": len(records),
+                "total_files": len(units),
+                "cancelled": True,
+                "included": final_count,
+                "review": sum(
+                    record.review_required and record.status != "重复简历"
+                    for record in records
+                ),
+                "review_folder": "",
+                "review_copied": 0,
+                "excluded": sum(
+                    record.status.startswith("未纳入-") for record in records),
+                "non_resume": sum(
+                    record.status == "未纳入-非简历" for record in records),
+                "insufficient": sum(
+                    record.status == "未纳入-信息不足" for record in records),
+                "excluded_folder": "",
+                "excluded_copied": 0,
+                "duplicate": sum(
+                    record.status == "重复简历" for record in records),
+                "no_phone": sum(not record.phone for record in final_records),
+            }
         progress(len(units), len(units), "正在整理人工复核原文件……")
         review_folder, review_copied = _copy_review_files(
             records,
@@ -1464,6 +1512,8 @@ def process_archives(
             "log_path": str(log_path),
             "detail_json": str(result_json),
             "processed_files": len(records),
+            "total_files": len(units),
+            "cancelled": False,
             "included": final_count,
             "review": sum(
                 record.review_required and record.status != "重复简历" for record in records

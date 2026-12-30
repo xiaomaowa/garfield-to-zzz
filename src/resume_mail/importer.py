@@ -57,6 +57,7 @@ class ClassifiedRow:
     raw: RawRow
     category: str
     reason: str = ""
+    overwrite: bool = False  # 本邮箱已有记录，确认后按新文件覆盖
 
 
 @dataclass
@@ -65,6 +66,8 @@ class ImportPreview:
     # 三级去重提示（不阻止导入）：同手机号不同邮箱 / 同姓名不同邮箱
     phone_warnings: int = 0
     name_warnings: int = 0
+    overwrite_count: int = 0
+    existing_count: int = 0  # 本邮箱已存在（未选覆盖时按重复跳过）
 
     @property
     def counts(self) -> dict[str, int]:
@@ -92,6 +95,11 @@ class ImportPreview:
             lines.append(
                 "· 自定义变量列：" + "、".join(custom)
                 + "（模板里写 {列名} 即可，如 {" + custom[0] + "}）")
+        if self.overwrite_count:
+            lines.append(
+                f"· 其中覆盖原记录：{self.overwrite_count} 人"
+                "（姓名/手机号/变量列与状态按新文件更新；新文件是待发送的，"
+                "覆盖后会重新进入待发送，可能重复发送）")
         if self.phone_warnings:
             lines.append(
                 f"⚠ 同手机号、不同邮箱：{self.phone_warnings} 人"
@@ -202,7 +210,8 @@ def _normalize_phone(value: object) -> str:
     return digits
 
 
-def classify_rows(db: Database, slot: str, raw_rows: list[RawRow]) -> ImportPreview:
+def classify_rows(db: Database, slot: str, raw_rows: list[RawRow],
+                  overwrite_existing: bool = False) -> ImportPreview:
     """导入前分类（不写库）。顺序：无效 → 勿扰 → 文件内重复 → 本邮箱已存在
     → 另一邮箱冲突 → 旧表状态迁移 → 待发送。
 
@@ -256,17 +265,24 @@ def classify_rows(db: Database, slot: str, raw_rows: list[RawRow]) -> ImportPrev
             continue
         seen_in_file[email_norm] = name
         existing = db.find_recipient(slot, email_norm)
+        overwrite = False
+        existing_label = ""
         if existing is not None:
             from .db import STATUS_LABELS
 
-            preview.rows.append(
-                ClassifiedRow(
-                    raw, "duplicate",
-                    f"本邮箱名单已存在（当前状态：{STATUS_LABELS.get(existing['status'], existing['status'])}）",
+            existing_label = STATUS_LABELS.get(
+                existing["status"], existing["status"])
+            if not overwrite_existing:
+                preview.existing_count += 1
+                preview.rows.append(
+                    ClassifiedRow(
+                        raw, "duplicate",
+                        f"本邮箱名单已存在（当前状态：{existing_label}）",
+                    )
                 )
-            )
-            continue
-        other = db.find_other_slot_recipient(slot, email_norm)
+                continue
+            overwrite = True
+        other = None if overwrite else db.find_other_slot_recipient(slot, email_norm)
         if other is not None:
             preview.rows.append(
                 ClassifiedRow(
@@ -280,16 +296,18 @@ def classify_rows(db: Database, slot: str, raw_rows: list[RawRow]) -> ImportPrev
             continue
         result_text = raw.legacy_result.strip()
         if raw.legacy_sent.strip() == "是" or "已接受" in result_text or "成功" in result_text:
-            preview.rows.append(ClassifiedRow(raw, "sent", "旧表显示已发送，迁移后不重复发"))
-            continue
-        if raw.legacy_error.strip() or result_text.startswith("失败"):
+            category, reason = "sent", "旧表显示已发送，迁移后不重复发"
+        elif raw.legacy_error.strip() or result_text.startswith("失败"):
             category = classify_legacy_failure(raw.legacy_error or result_text)
-            preview.rows.append(
-                ClassifiedRow(raw, category, f"旧表发送失败：{(raw.legacy_error or result_text)[:120]}")
-            )
-            continue
-        note_warnings(raw, email_norm)
-        preview.rows.append(ClassifiedRow(raw, "pending", ""))
+            reason = f"旧表发送失败：{(raw.legacy_error or result_text)[:120]}"
+        else:
+            category, reason = "pending", ""
+            note_warnings(raw, email_norm)
+        if overwrite:
+            preview.overwrite_count += 1
+            reason = f"覆盖原记录（原状态：{existing_label}）" + (
+                f"；{reason}" if reason else "")
+        preview.rows.append(ClassifiedRow(raw, category, reason, overwrite))
     return preview
 
 
@@ -314,7 +332,8 @@ def commit_import(
             fail_kind = "permanent"
         elif status == "failed_transient":
             fail_kind = "transient"
-        rid = db.insert_recipient(
+        write = db.upsert_recipient if row.overwrite else db.insert_recipient
+        rid = write(
             slot=slot,
             name=row.raw.name,
             email=row.raw.email,
@@ -329,6 +348,8 @@ def commit_import(
         )
         if rid is not None:
             inserted[status] = inserted.get(status, 0) + 1
+            if row.overwrite:
+                inserted["overwritten"] = inserted.get("overwritten", 0) + 1
     if inserted.get("pending"):
         db.set_last_import_batch(slot, batch)
     return inserted
