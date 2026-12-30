@@ -1,15 +1,15 @@
 Unicode True
 !include "MUI2.nsh"
 Name "Garfield to ZZZ"
-OutFile "..\dist\GarfieldToZZZ-Setup-1.4.8.exe"
+OutFile "..\dist\GarfieldToZZZ-Setup-1.4.9.exe"
 InstallDir "$LOCALAPPDATA\Programs\GarfieldToZZZ"
 InstallDirRegKey HKCU "Software\ResumeMailAssistant" "InstallDir"
 RequestExecutionLevel user
 SetCompressor zlib
-VIProductVersion "1.4.8.0"
+VIProductVersion "1.4.9.0"
 VIAddVersionKey "ProductName" "Garfield to ZZZ"
-VIAddVersionKey "FileVersion" "1.4.8"
-VIAddVersionKey "ProductVersion" "1.4.8"
+VIAddVersionKey "FileVersion" "1.4.9"
+VIAddVersionKey "ProductVersion" "1.4.9"
 !define MUI_ABORTWARNING
 !define MUI_ICON "assets\icon.ico"
 !define MUI_UNICON "assets\icon.ico"
@@ -32,7 +32,7 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\Garfield to ZZZ\卸载Garfield to ZZZ.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
   WriteRegStr HKCU "Software\ResumeMailAssistant" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ResumeMailAssistant" "DisplayName" "Garfield to ZZZ"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ResumeMailAssistant" "DisplayVersion" "1.4.8"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ResumeMailAssistant" "DisplayVersion" "1.4.9"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ResumeMailAssistant" "Publisher" "GarfieldToZZZ"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ResumeMailAssistant" "DisplayIcon" "$INSTDIR\GarfieldToZZZ.exe,0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ResumeMailAssistant" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""

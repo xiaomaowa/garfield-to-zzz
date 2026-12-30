@@ -1,10 +1,10 @@
 ﻿; Inno Setup 安装包脚本（免费软件：https://jrsoftware.org/isinfo.php）
 ; 由 BUILD_WINDOWS.cmd 在 PyInstaller 打包后自动调用 ISCC 编译；
-; 也可手动打开本文件点 Compile。产物：dist\GarfieldToZZZ-Setup-1.4.8.exe
+; 也可手动打开本文件点 Compile。产物：dist\GarfieldToZZZ-Setup-1.4.9.exe
 ; 注意：用户数据在 %APPDATA%\ResumeMailAssistant，卸载时不删除。
 
 #define MyAppName "Garfield to ZZZ"
-#define MyAppVersion "1.4.8"
+#define MyAppVersion "1.4.9"
 #define MyAppExeName "GarfieldToZZZ.exe"
 
 [Setup]
