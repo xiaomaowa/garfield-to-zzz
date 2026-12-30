@@ -147,6 +147,32 @@ class CoreTest(unittest.TestCase):
         )
         self.assertEqual(preview.counts, {"blocked": 1})
 
+    def test_reimport_overwrite_and_delete_any_status(self):
+        self.db.insert_recipient(
+            "A", "张三", "zhangsan@example.com", "111", "sent",
+            sent_at="2026-12-18 10:00:00")
+        rows = [RawRow(name="张三新", email="zhangsan@example.com",
+                       phone="222")]
+        # 默认跳过重复：原记录不变
+        preview = classify_rows(self.db, "A", rows)
+        self.assertEqual(preview.existing_count, 1)
+        self.assertEqual(preview.counts, {"duplicate": 1})
+        # 选覆盖：按新文件更新并重置为待发送
+        preview = classify_rows(self.db, "A", rows, overwrite_existing=True)
+        self.assertEqual(preview.overwrite_count, 1)
+        inserted = commit_import(self.db, "A", preview)
+        self.assertEqual(inserted.get("overwritten"), 1)
+        row = self.db.find_recipient("A", "zhangsan@example.com")
+        self.assertEqual(
+            (row["name"], row["phone"], row["status"], row["sent_at"]),
+            ("张三新", "222", "pending", ""))
+        self.assertEqual(self.db.stats("A")["total"], 1)
+        # 删除选中可删任意状态（含已发送）
+        self.db.set_recipient_status(int(row["id"]), "sent")
+        deleted = self.db.delete_recipients("A", [int(row["id"])])
+        self.assertEqual(deleted, 1)
+        self.assertEqual(self.db.stats("A")["total"], 0)
+
     def test_backup_and_restore(self):
         self.db.insert_recipient("A", "张三", "zhangsan@example.com", "", "pending")
         backup = self.dir / "backup.sqlite3"

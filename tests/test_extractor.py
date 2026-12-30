@@ -2,6 +2,7 @@
 from helpers import cleanup_tmp
 
 import importlib.util
+import threading
 import tempfile
 import unittest
 import zipfile
@@ -82,6 +83,27 @@ class ExtractorTest(unittest.TestCase):
         with self.assertRaises(DependencyError) as ctx:
             extract_zip(zip_path, self.dir / "work")
         self.assertIn("rapidocr", str(ctx.exception))
+
+    def test_cancel_shows_partial_results(self):
+        zip_path = self.make_zip({
+            "张三.txt": RESUME_TXT,
+            "李四.txt": RESUME_TXT_2,
+            "王五.txt": RESUME_TXT.replace("张三", "王五").replace(
+                "zhangsan@example.com", "wangwu@example.com"),
+        })
+        cancel = threading.Event()
+
+        def progress(current, total, message):
+            if current >= 1:  # 第一份识别完后请求中断
+                cancel.set()
+
+        result = extract_zip(
+            zip_path, self.dir / "work", progress=progress,
+            cancel_event=cancel)
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.total_files, 3)
+        self.assertGreaterEqual(len(result.records), 1)
+        self.assertLess(len(result.records), 3)
 
     def test_invalid_zip(self):
         with self.assertRaises(ValueError):
