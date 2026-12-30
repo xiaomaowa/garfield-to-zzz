@@ -2848,13 +2848,17 @@ class BatchPage(QWidget):
         self.qty_spin = QSpinBox()
         self.qty_spin.setRange(0, 0)
         self.qty_spin.valueChanged.connect(self._refresh_estimate)
-        qty_row.addWidget(_spin_widget(self.qty_spin, 110))
+        self.qty_spin_widget = _spin_widget(self.qty_spin, 110)
+        qty_row.addWidget(self.qty_spin_widget)
+        self.qty_buttons = []
         for amount in (10, 50, 100):
             button = QPushButton(str(amount))
             button.clicked.connect(lambda _=False, a=amount: self._set_qty(a))
+            self.qty_buttons.append(button)
             qty_row.addWidget(button)
         all_button = QPushButton("全部待发送")
         all_button.clicked.connect(lambda: self._set_qty(10 ** 9))
+        self.qty_buttons.append(all_button)
         qty_row.addWidget(all_button)
         qty_row.addWidget(QLabel("间隔（秒）"))
         self.interval_spin = QSpinBox()
@@ -3000,6 +3004,18 @@ class BatchPage(QWidget):
         self.qty_spin.setMaximum(min(pending, remaining))
         if self.qty_spin.value() == 0 and pending and remaining:
             self.qty_spin.setValue(min(50, pending, remaining))
+        qty_enabled = pending > 0 and remaining > 0
+        if not pending:
+            qty_tip = "没有待发送名单，先导入 Excel 或从简历提取转入，数量才能选"
+        elif remaining == 0:
+            qty_tip = "今日发送额度已用完，明天再发或在设置页调整每日上限"
+        else:
+            qty_tip = f"这次发送数量，上限 {min(pending, remaining)} 封（待发送与今日剩余额度取小）"
+        self.qty_spin_widget.setEnabled(qty_enabled)
+        self.qty_spin_widget.setToolTip(qty_tip)
+        for button in self.qty_buttons:
+            button.setEnabled(qty_enabled)
+            button.setToolTip(qty_tip)
         saved_interval = self.win.db.get_setting(self.win.db.setting_key(self.win.slot, "interval"), "15")
         try:
             self.interval_spin.setValue(max(15, int(saved_interval)))
