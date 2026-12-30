@@ -17,11 +17,11 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'GarfieldToZZZ'),
             StringStruct('FileDescription', 'Garfield to ZZZ'),
-            StringStruct('FileVersion', '1.4.7'),
+            StringStruct('FileVersion', '1.4.8'),
             StringStruct('InternalName', 'GarfieldToZZZ'),
             StringStruct('OriginalFilename', 'GarfieldToZZZ.exe'),
             StringStruct('ProductName', 'Garfield to ZZZ'),
-            StringStruct('ProductVersion', '1.4.7'),
+            StringStruct('ProductVersion', '1.4.8'),
           ],
         )
       ]

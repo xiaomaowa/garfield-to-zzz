@@ -3,7 +3,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 title Garfield to ZZZ - Windows Build
 
-set "APP_VERSION=1.4.7"
+set "APP_VERSION=1.4.8"
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "BUILD_STAMP=%%i"
 set "LOG=build-log-%BUILD_STAMP%.txt"
 echo Garfield to ZZZ %APP_VERSION% build started %DATE% %TIME% > "%LOG%"
